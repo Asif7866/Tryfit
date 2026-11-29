@@ -1,5 +1,5 @@
 import { json } from "@remix-run/node";
-import { useLoaderData, useSubmit, useNavigation, useSearchParams } from "@remix-run/react";
+import { useLoaderData, useSubmit, useNavigation, useSearchParams, useRevalidator } from "@remix-run/react";
 import { useEffect, useState } from "react";
 import {
   Page, Layout, Card, Text, BlockStack, InlineStack, InlineGrid, Box,
@@ -11,6 +11,7 @@ import MoreApps from "../components/MoreApps";
 import { ensureMonthlyReset } from "../lib/usage.server";
 import { PLAN_LIMITS, syncPlanFromShopify, planKeyFromName, planLabel } from "../lib/plans.server";
 import { buildAnalytics } from "../lib/analytics.server";
+import { getThemeStatus } from "../lib/theme-status.server";
 
 const APP_HANDLE = "tryfit-5";
 const THEME_EXT_UID = "83bb5402-d1c3-404c-b6bf-94b8bc49f12e65c66f66";
@@ -79,6 +80,7 @@ export const loader = async ({ request }) => {
 
     // 2. Merchant email (for usage alerts) + products
     let merchantEmail = null;
+    const themeP = getThemeStatus(admin);
     const [shopRes, prodRes] = await Promise.all([
       admin.graphql(`{ shop { email currencyCode timezoneOffsetMinutes } }`),
       admin.graphql(`{
@@ -116,14 +118,15 @@ export const loader = async ({ request }) => {
       }
     } catch (e) {}
     const allTimeTryOns = settings?.totalTryOns || 0;
+    const themeStatus = await themeP;
 
     return json({
       shop, products, totalProducts, currencyCode, analytics, images,
       monthlyTryOns: settings?.monthlyTryOns || 0, monthlyLimit, plan: planName,
-      cycleStart: settings?.lastResetAt || null, allTimeTryOns,
+      cycleStart: settings?.lastResetAt || null, allTimeTryOns, themeStatus,
       onboarding: {
         planChosen: hasPaidPlan || hasChosenPlan,
-        themeBlockAdded: settings?.themeBlockAdded || allTimeTryOns > 0,
+        themeBlockAdded: themeStatus?.block || settings?.themeBlockAdded || allTimeTryOns > 0,
         tested: allTimeTryOns > 0,
         dismissed: settings?.onboardingDismissed || false,
       },
@@ -273,8 +276,13 @@ export default function Index() {
   const submit = useSubmit();
   const nav = useNavigation();
   const [params, setParams] = useSearchParams();
-  const [badgeHidden, setBadgeHidden] = useState(true);
-  useEffect(() => { try { setBadgeHidden(localStorage.getItem("tf_badge_cta") === "1"); } catch (e) { setBadgeHidden(false); } }, []);
+  const revalidator = useRevalidator();
+  // merchant comes back from the theme editor tab → re-read theme status
+  useEffect(() => {
+    const onVis = () => { if (document.visibilityState === "visible" && revalidator.state === "idle") revalidator.revalidate(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [revalidator]);
   useEffect(() => {
     if (d?.requiresPlan && d?.pricingUrl) {
       if (window.top !== window.self) window.top.location.href = d.pricingUrl; else window.location.href = d.pricingUrl;
@@ -308,7 +316,9 @@ export default function Index() {
   const openTab = (u) => () => window.open(u, "_blank", "noopener,noreferrer");
   const themeEditorUrl = `https://admin.shopify.com/store/${slug}/themes/current/editor?template=product&addAppBlockId=${THEME_EXT_UID}/try-on&target=mainSection`;
   const badgeEmbedUrl = `https://admin.shopify.com/store/${slug}/themes/current/editor?context=apps&template=collection&activateAppId=${THEME_EXT_UID}/card-badge`;
-  const hideBadgeCta = () => { try { localStorage.setItem("tf_badge_cta", "1"); } catch (e) {} setBadgeHidden(true); };
+  const TS = d.themeStatus; // null = can't read theme (scope not approved yet)
+  const badgeOn = TS?.badge === true;
+  const checking = revalidator.state === "loading";
   const planTone = plan.toLowerCase() === "free" ? "info" : ["pro", "business", "enterprise"].includes(plan.toLowerCase()) ? "success" : "attention";
   const usageTone = usagePercent >= 90 ? "critical" : usagePercent >= 70 ? "warning" : "success";
   const setRange = (r) => { const p = new URLSearchParams(params); p.set("range", String(r)); setParams(p, { preventScrollReset: true }); };
@@ -357,22 +367,45 @@ export default function Index() {
           </Layout.Section>
         )}
 
-        {!badgeHidden && (
-          <Layout.Section>
-            <Card>
+        <Layout.Section>
+          <Card>
+            {badgeOn ? (
               <InlineStack align="space-between" blockAlign="center" gap="400" wrap={false}>
-                <BlockStack gap="100">
-                  <InlineStack gap="200" blockAlign="center"><Text as="h2" variant="headingMd">Show try-on on product cards</Text><Badge tone="info">New</Badge></InlineStack>
-                  <Text as="p" variant="bodySm" tone="subdued">Adds a "Virtual try-on" badge on collection, search and home page product cards. Shoppers tap it and land on the product with try-on open. In the theme editor, switch it on and click Save.</Text>
-                </BlockStack>
-                <InlineStack gap="200" wrap={false}>
-                  <Button variant="primary" onClick={() => { openTab(badgeEmbedUrl)(); hideBadgeCta(); }}>Enable badge</Button>
-                  <Button variant="tertiary" onClick={hideBadgeCta}>Dismiss</Button>
+                <InlineStack gap="300" blockAlign="center" wrap={false}>
+                  <span style={{ width: 36, height: 36, borderRadius: 10, background: "#e3f5ea", color: "#0b7a3e", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 18, flexShrink: 0 }}>✓</span>
+                  <BlockStack gap="050">
+                    <InlineStack gap="200" blockAlign="center"><Text as="h2" variant="headingMd">Try-on badge on product cards</Text><Badge tone="success">Active</Badge></InlineStack>
+                    <Text as="p" variant="bodySm" tone="subdued">{`Live on ${TS.themeName || "your theme"} — collection, search and home page cards show the try-on badge.`}</Text>
+                  </BlockStack>
                 </InlineStack>
+                <Button onClick={openTab(badgeEmbedUrl)}>Customize</Button>
               </InlineStack>
-            </Card>
-          </Layout.Section>
-        )}
+            ) : (
+              <BlockStack gap="400">
+                <InlineStack align="space-between" blockAlign="start" gap="400">
+                  <BlockStack gap="100">
+                    <InlineStack gap="200" blockAlign="center"><Text as="h2" variant="headingMd">Show try-on on product cards</Text><Badge tone={TS ? "attention" : "info"}>{TS ? "Not enabled" : "Setup"}</Badge></InlineStack>
+                    <Text as="p" variant="bodySm" tone="subdued">Adds a "Virtual try-on" badge on collection, search and home page cards. Shoppers tap it and land on the product with try-on open — more shoppers find the feature.</Text>
+                  </BlockStack>
+                </InlineStack>
+                <InlineGrid columns={{ xs: 1, md: 3 }} gap="300">
+                  {[["1", "Click Enable badge", "Your theme editor opens on App embeds."], ["2", "Switch on \"TryFit card badge\"", "It's already selected for you."], ["3", "Click Save", "Come back here — this card turns Active."]].map(([n, t, h]) => (
+                    <Box key={n} padding="300" background="bg-surface-secondary" borderRadius="200">
+                      <InlineStack gap="200" blockAlign="start" wrap={false}>
+                        <span style={{ width: 22, height: 22, borderRadius: "50%", background: INK, color: "#fff", fontSize: 12, display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{n}</span>
+                        <BlockStack gap="050"><Text as="p" variant="bodySm" fontWeight="semibold">{t}</Text><Text as="p" variant="bodySm" tone="subdued">{h}</Text></BlockStack>
+                      </InlineStack>
+                    </Box>
+                  ))}
+                </InlineGrid>
+                <InlineStack gap="200">
+                  <Button variant="primary" onClick={openTab(badgeEmbedUrl)}>Enable badge</Button>
+                  {TS && <Button onClick={() => revalidator.revalidate()} loading={checking}>I've enabled it — check again</Button>}
+                </InlineStack>
+              </BlockStack>
+            )}
+          </Card>
+        </Layout.Section>
 
         {showOnboarding && (
           <Layout.Section>
@@ -652,7 +685,7 @@ export default function Index() {
                 ].map(([l, ok]) => (
                   <InlineStack key={l} align="space-between" blockAlign="center"><Text as="span" variant="bodySm">{l}</Text><Badge tone={ok ? "success" : "critical"} size="small">{ok ? "OK" : "Action needed"}</Badge></InlineStack>
                 ))}
-                <InlineStack align="space-between" blockAlign="center"><Text as="span" variant="bodySm">Badge on product cards</Text><Button variant="plain" onClick={openTab(badgeEmbedUrl)}>Check</Button></InlineStack>
+                <InlineStack align="space-between" blockAlign="center"><Text as="span" variant="bodySm">Badge on product cards</Text>{TS ? <Badge tone={badgeOn ? "success" : "critical"} size="small">{badgeOn ? "OK" : "Action needed"}</Badge> : <Button variant="plain" onClick={openTab(badgeEmbedUrl)}>Check</Button>}</InlineStack>
                 <Divider />
                 <InlineStack align="space-between"><Text as="span" variant="bodySm" tone="subdued">All-time try-ons</Text><Text as="span" variant="bodySm" fontWeight="semibold">{fmtN(allTimeTryOns)}</Text></InlineStack>
                 <InlineStack align="space-between"><Text as="span" variant="bodySm" tone="subdued">Products in store</Text><Text as="span" variant="bodySm" fontWeight="semibold">{fmtN(totalProducts)}</Text></InlineStack>

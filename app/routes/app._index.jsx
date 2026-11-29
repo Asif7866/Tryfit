@@ -319,6 +319,10 @@ export default function Index() {
   const TS = d.themeStatus; // null = can't read theme (scope not approved yet)
   const badgeOn = TS?.badge === true;
   const checking = revalidator.state === "loading";
+  // optional read_themes scope — asked only when the merchant wants live status
+  const allowCheck = async () => {
+    try { const r = await window.shopify?.scopes?.request(["read_themes"]); if (r?.result !== "declined-by-merchant") revalidator.revalidate(); } catch (e) {}
+  };
   const planTone = plan.toLowerCase() === "free" ? "info" : ["pro", "business", "enterprise"].includes(plan.toLowerCase()) ? "success" : "attention";
   const usageTone = usagePercent >= 90 ? "critical" : usagePercent >= 70 ? "warning" : "success";
   const setRange = (r) => { const p = new URLSearchParams(params); p.set("range", String(r)); setParams(p, { preventScrollReset: true }); };
@@ -400,7 +404,8 @@ export default function Index() {
                 </InlineGrid>
                 <InlineStack gap="200">
                   <Button variant="primary" onClick={openTab(badgeEmbedUrl)}>Enable badge</Button>
-                  {TS && <Button onClick={() => revalidator.revalidate()} loading={checking}>I've enabled it — check again</Button>}
+                  {TS ? <Button onClick={() => revalidator.revalidate()} loading={checking}>I've enabled it — check again</Button>
+                    : <Button onClick={allowCheck} loading={checking}>Already enabled? Allow auto-check</Button>}
                 </InlineStack>
               </BlockStack>
             )}

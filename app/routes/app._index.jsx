@@ -14,7 +14,7 @@ import { buildAnalytics } from "../lib/analytics.server";
 import { getThemeStatus } from "../lib/theme-status.server";
 
 const APP_HANDLE = "tryfit-5";
-const THEME_EXT_UID = "83bb5402-d1c3-404c-b6bf-94b8bc49f12e65c66f66";
+const THEME_EXT_UID = "801b072184a9733e9c66dc11391a28a5"; // app api_key (client_id) — uuid deep links are deprecated
 
 
 export const action = async ({ request }) => {

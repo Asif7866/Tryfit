@@ -33,3 +33,17 @@ shop_deletion_url = "/webhooks"
 url = "https://tryfit-production.up.railway.app/app/proxy/tryon"
 subpath = "tryon"
 prefix = "apps"
+
+# Online-store network access (required by Shopify from Dec 8, 2026)
+[network_access]
+# Try-on block: API (availability, try-on, handoff, logs), Google Fonts, QR image, fal.ai result images
+allowed_sources = [
+  "https://tryfit-production.up.railway.app",
+  "https://fonts.googleapis.com",
+  "https://fonts.gstatic.com",
+  "https://api.qrserver.com",
+  "https://fal.media",
+  "https://*.fal.media"
+]
+# WhatsApp share button and the FutureTechiez credit link
+allowed_navigation_hosts = ["wa.me", "futuretechiez.in"]
